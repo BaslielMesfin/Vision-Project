@@ -1,0 +1,17 @@
+# Virtual Environment
+venv/
+.venv/
+Env/
+
+# Python caching
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Application outputs
+gesture_fx/screenshots/
+
+# OS specific files
+.DS_Store
+Thumbs.db
