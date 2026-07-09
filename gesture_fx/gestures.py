@@ -34,6 +34,8 @@ class Gestures:
     
     # New Two-Hand Gesture
     HEART_HANDS = "HEART_HANDS"
+    FRAME_BOX = "FRAME_BOX"
+
 
 def get_coord(landmark):
     """
@@ -146,11 +148,63 @@ def classify_pinch_amount(landmarks):
     # Clamp results to [0.0, 1.0]
     return max(0.0, min(1.0, pinch_val))
 
+def is_l_shape(landmarks):
+    """
+    Checks if a hand forms an 'L' shape: index and thumb extended,
+    angle between index vector and thumb vector is roughly perpendicular (70-110 deg),
+    and middle, ring, and pinky fingers are curled.
+    Uses 360-degree distance-based extension checks for rotation invariance.
+    """
+    if not landmarks or len(landmarks) < 21:
+        return False
+
+    # Reference length: Wrist (0) to middle MCP (9)
+    palm_len = distance(landmarks[0], landmarks[9])
+    if palm_len <= 0.0:
+        palm_len = 0.2
+
+    # Distance-based extension checks
+    idx_ext = distance(landmarks[5], landmarks[8]) > 0.55 * palm_len # Index MCP to Tip
+    mid_curled = distance(landmarks[9], landmarks[12]) < 0.40 * palm_len # Middle MCP to Tip
+    rng_curled = distance(landmarks[13], landmarks[16]) < 0.40 * palm_len # Ring MCP to Tip
+    pnk_curled = distance(landmarks[17], landmarks[20]) < 0.40 * palm_len # Pinky MCP to Tip
+    
+    # Thumb extension: MCP (2) to Tip (4)
+    thumb_ext = distance(landmarks[2], landmarks[4]) > 0.38 * palm_len
+
+    if not idx_ext or not mid_curled or not rng_curled or not pnk_curled or not thumb_ext:
+        return False
+
+    # Extract points for angle check
+    thumb_tip = landmarks[4]
+    thumb_ip = landmarks[3]
+    index_tip = landmarks[8]
+    index_mcp = landmarks[5]
+
+    # Thumb vector: IP to TIP
+    v1_x = thumb_tip.x - thumb_ip.x
+    v1_y = thumb_tip.y - thumb_ip.y
+
+    # Index vector: MCP to TIP
+    v2_x = index_tip.x - index_mcp.x
+    v2_y = index_tip.y - index_mcp.y
+
+    len1 = (v1_x ** 2 + v1_y ** 2) ** 0.5
+    len2 = (v2_x ** 2 + v2_y ** 2) ** 0.5
+    if len1 < 0.015 or len2 < 0.015:
+        return False
+
+    dot = v1_x * v2_x + v1_y * v2_y
+    cos_angle = dot / (len1 * len2 + 1e-6)
+
+    # Perpendicular check: angle between 70 and 110 degrees (abs(cos_angle) <= 0.35)
+    return abs(cos_angle) <= 0.35
+
 def classify_two_hand_gesture(hand1_landmarks, hand2_landmarks):
     """
-    Detects two-hand HEART_HANDS gesture.
-    Each hand's thumb tip must be near the other hand's index tip,
-    the two thumb tips must be close, and the two index tips must be close.
+    Detects two-hand cooperative gestures:
+    1. HEART_HANDS (takes priority)
+    2. FRAME_BOX
     """
     if not hand1_landmarks or not hand2_landmarks:
         return None
@@ -165,24 +219,29 @@ def classify_two_hand_gesture(hand1_landmarks, hand2_landmarks):
     d_thumb1_index2 = distance(h1_thumb, h2_index)
     d_thumb2_index1 = distance(h2_thumb, h1_index)
 
-    # Calculate same-finger distances
+    # 1. HEART_HANDS check
     d_thumbs = distance(h1_thumb, h2_thumb)
     d_indexes = distance(h1_index, h2_index)
-
-    # Hand alignment y-check
+    
     h1_wrist_y = get_coord(hand1_landmarks[0])[1]
     h2_wrist_y = get_coord(hand2_landmarks[0])[1]
     y_aligned = abs(h1_wrist_y - h2_wrist_y) < 0.18
-
-    # Threshold for proximity in normalized coordinates
+    
     proximity_threshold = 0.13
-
+    
     if (d_thumb1_index2 < proximity_threshold and 
         d_thumb2_index1 < proximity_threshold and 
         d_thumbs < proximity_threshold and 
         d_indexes < proximity_threshold and 
         y_aligned):
         return Gestures.HEART_HANDS
+
+    # 2. FRAME_BOX check
+    # Check L-shape on both hands and oppositional layout (index tip near opposite thumb tip)
+    if is_l_shape(hand1_landmarks) and is_l_shape(hand2_landmarks):
+        box_proximity = 0.23
+        if d_thumb1_index2 < box_proximity and d_thumb2_index1 < box_proximity:
+            return Gestures.FRAME_BOX
 
     return None
 

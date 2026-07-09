@@ -148,6 +148,9 @@ def main():
     heart_center = None
     heart_scale = 0.0
 
+    # Viewfinder box frame smoothing history
+    frame_box_history = collections.deque(maxlen=5)
+
     # Skeleton overlay visibility
     show_skeleton = not args.no_skeleton
 
@@ -188,12 +191,12 @@ def main():
             hand1_landmarks = results.multi_hand_landmarks[1] if num_detected_hands > 1 else None
 
             # --- TWO-HAND HEART_HANDS DETECTION ---
-            is_heart_hands = False
+            is_two_hand_gesture = False
             if hand1_landmarks is not None:
                 two_hand_res = gestures.classify_two_hand_gesture(hand0_landmarks.landmark, hand1_landmarks.landmark)
                 if two_hand_res == gestures.Gestures.HEART_HANDS:
                     current_frame_gesture = gestures.Gestures.HEART_HANDS
-                    is_heart_hands = True
+                    is_two_hand_gesture = True
                     
                     # Extract positions for heart overlay centering
                     h0_wrist = gestures.get_coord(hand0_landmarks.landmark[0])
@@ -205,9 +208,12 @@ def main():
                     # Compute scale based on wrist distance
                     wrist_dist = gestures.distance(hand0_landmarks.landmark[0], hand1_landmarks.landmark[0])
                     heart_scale = max(20.0, wrist_dist * width * 0.4)
+                elif two_hand_res == gestures.Gestures.FRAME_BOX:
+                    current_frame_gesture = gestures.Gestures.FRAME_BOX
+                    is_two_hand_gesture = True
 
             # --- SINGLE-HAND GESTURE CLASSIFICATION ---
-            if not is_heart_hands:
+            if not is_two_hand_gesture:
                 # We always classify single-hand gestures based on the primary hand (hand0)
                 # This guarantees that the secondary hand (hand1) entering the frame incidentally does not trigger single-hand gestures.
                 current_frame_gesture, confidence = gestures.classify_gesture(hand0_landmarks.landmark)
@@ -415,6 +421,42 @@ def main():
             frame = effects.snapshot_flash(frame, flash_frame, max_flash_frames)
             flash_frame -= 1
 
+        # I2. Viewfinder Frame Box Overlay
+        if results.multi_hand_landmarks and len(results.multi_hand_landmarks) == 2 and confirmed_gesture == gestures.Gestures.FRAME_BOX:
+            hand0 = results.multi_hand_landmarks[0]
+            hand1 = results.multi_hand_landmarks[1]
+            
+            # Sort hands so that hand1 is the top-left hand (thumb pointing down)
+            # and hand2 is the bottom-right hand (thumb pointing up)
+            # Larger y-coordinate is lower in screen space
+            h0_thumb_down = hand0.landmark[4].y > hand0.landmark[3].y
+            if h0_thumb_down:
+                left_h = hand0
+                right_h = hand1
+            else:
+                left_h = hand1
+                right_h = hand0
+                
+            # Extract corners based on fingertips
+            pt1 = (int(left_h.landmark[4].x * width), int(left_h.landmark[4].y * height)) # Left Hand Thumb Tip
+            pt2 = (int(left_h.landmark[8].x * width), int(left_h.landmark[8].y * height)) # Left Hand Index Tip
+            pt3 = (int(right_h.landmark[4].x * width), int(right_h.landmark[4].y * height)) # Right Hand Thumb Tip
+            pt4 = (int(right_h.landmark[8].x * width), int(right_h.landmark[8].y * height)) # Right Hand Index Tip
+            
+            frame_box_history.append([pt1, pt2, pt3, pt4])
+            
+            # Smooth the corners across the moving average history window
+            smoothed_corners = []
+            for i in range(4):
+                avg_x = sum(c[i][0] for c in frame_box_history) / len(frame_box_history)
+                avg_y = sum(c[i][1] for c in frame_box_history) / len(frame_box_history)
+                smoothed_corners.append((int(avg_x), int(avg_y)))
+                
+            frame = effects.viewfinder_effect(frame, smoothed_corners)
+        else:
+            if len(frame_box_history) > 0:
+                frame_box_history.clear()
+
         # J. Draw Hand Landmark Skeleton (faintly overlayed, supports 2 hands)
         if show_skeleton and results.multi_hand_landmarks:
             overlay = frame.copy()
@@ -454,7 +496,7 @@ def main():
         cv2.rectangle(bottom_hud, (0, height - 35), (width, height), (0, 0, 0), -1)
         cv2.addWeighted(bottom_hud, 0.5, frame, 0.5, 0, dst=frame)
         
-        instructions = "[q] Quit | [s] Skeleton | OK: Kaleidoscope | Point: Laser | Shaka: Glitch | 1-3: LUT | Heart: Overlay"
+        instructions = "[q] Quit | [s] Skeleton | OK: Kaleidoscope | Point: Laser | Shaka: Glitch | 1-3: LUT | Frame: Viewfinder"
         cv2.putText(frame, instructions, (15, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (220, 220, 220), 1, cv2.LINE_AA)
 
         # Display window

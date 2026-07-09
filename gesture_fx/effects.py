@@ -363,3 +363,131 @@ def heart_overlay_effect(frame, center_pt, scale, heart_frame, max_heart_frames=
     cv2.polylines(frame, [pts], True, fade_color, 2, cv2.LINE_AA)
     
     return frame
+
+def viewfinder_effect(frame, corner_points):
+    """
+    Applies perspective transformation to the quadrilateral region formed by corner_points.
+    Inside the box: subtle sharpen, increased contrast, and radial vignette.
+    Outside the box: desaturated and darkened.
+    Draws a glowing green border, corner brackets, and blinking red REC light.
+    """
+    import time
+    if not corner_points or len(corner_points) < 4:
+        return frame
+
+    pts_arr = np.array(corner_points, dtype=np.int32)
+
+    # 1. Degenerate check: must be convex and have non-trivial area
+    if not cv2.isContourConvex(pts_arr) or cv2.contourArea(pts_arr) < 1200:
+        return frame
+
+    # Bounding rectangle of the quadrilateral
+    rx, ry, rw, rh = cv2.boundingRect(pts_arr)
+    if rw < 40 or rh < 40:
+        return frame
+
+    h, w = frame.shape[:2]
+
+    # Source points for perspective warp (floating point)
+    src_pts = np.array(corner_points, dtype=np.float32)
+
+    # Destination points: axis-aligned rectangle centered at bounding box coordinates
+    dst_pts = np.array([
+        [rx, ry],
+        [rx + rw, ry],
+        [rx + rw, ry + rh],
+        [rx, ry + rh]
+    ], dtype=np.float32)
+
+    try:
+        # Get perspective transform matrices
+        M = cv2.getPerspectiveTransform(src_pts, dst_pts)
+        M_inv = cv2.getPerspectiveTransform(dst_pts, src_pts)
+
+        # Warp the full frame to rectify perspective inside the box
+        warped = cv2.warpPerspective(frame, M, (w, h))
+
+        # Crop the rectified quadrilateral sub-frame
+        sub_frame = warped[ry:ry+rh, rx:rx+rw].copy()
+
+        # Apply visual treatments to the rectified inside of the viewfinder:
+        # A. Subtle Sharpen
+        sharpen_kernel = np.array([
+            [0, -1, 0],
+            [-1, 5, -1],
+            [0, -1, 0]
+        ], dtype=np.float32)
+        sub_frame = cv2.filter2D(sub_frame, -1, sharpen_kernel)
+
+        # B. Increased Contrast
+        sub_frame = cv2.convertScaleAbs(sub_frame, alpha=1.25, beta=8)
+
+        # C. Faint Vignette
+        # Generate 1D Gaussian kernels
+        kernel_x = cv2.getGaussianKernel(rw, rw / 2.8)
+        kernel_y = cv2.getGaussianKernel(rh, rh / 2.8)
+        vignette_mask = np.dot(kernel_y, kernel_x.T)
+        vignette_mask = vignette_mask / (np.max(vignette_mask) + 1e-6)
+        
+        # Vignette multiplier (gently darkens edges to 72% intensity)
+        vignette_mult = 0.72 + 0.28 * vignette_mask[:, :, np.newaxis]
+        sub_frame = np.clip(sub_frame * vignette_mult, 0, 255).astype(np.uint8)
+
+        # Place the modified sub-frame back on a warped canvas and warp back to perspective space
+        warped_canvas = np.zeros_like(frame)
+        warped_canvas[ry:ry+rh, rx:rx+rw] = sub_frame
+        warped_back = cv2.warpPerspective(warped_canvas, M_inv, (w, h))
+
+        # 2. Treat the region OUTSIDE the viewfinder (darken and desaturate)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray_bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        # Desaturate and drop brightness (35% mono, 25% original color, -15 intensity shift)
+        outside_treated = cv2.addWeighted(gray_bgr, 0.35, frame, 0.25, -15)
+
+        # Create quadrilateral masks
+        mask = np.zeros(frame.shape[:2], dtype=np.uint8)
+        cv2.fillPoly(mask, [pts_arr], 255)
+        mask_inv = cv2.bitwise_not(mask)
+
+        # Merge treated outside and warped inside back together
+        cv2.copyTo(outside_treated, mask_inv, frame)
+        cv2.copyTo(warped_back, mask, frame)
+
+        # 3. Draw outlines and camera corner brackets
+        # Glowing green boundary line
+        cv2.polylines(frame, [pts_arr], True, (0, 255, 0), 2, cv2.LINE_AA)
+
+        # Perspective-aligned corner brackets
+        bracket_len = 16
+        for i in range(4):
+            P = pts_arr[i]
+            P_prev = pts_arr[(i - 1) % 4]
+            P_next = pts_arr[(i + 1) % 4]
+
+            # Compute normalized direction vectors along adjacent quad edges
+            v_prev = P_prev - P
+            norm_prev = np.linalg.norm(v_prev)
+            if norm_prev > 0:
+                pt_prev = P + (v_prev / norm_prev) * bracket_len
+                cv2.line(frame, tuple(P), tuple(pt_prev.astype(np.int32)), (0, 255, 0), 4, cv2.LINE_AA)
+
+            v_next = P_next - P
+            norm_next = np.linalg.norm(v_next)
+            if norm_next > 0:
+                pt_next = P + (v_next / norm_next) * bracket_len
+                cv2.line(frame, tuple(P), tuple(pt_next.astype(np.int32)), (0, 255, 0), 4, cv2.LINE_AA)
+
+        # 4. Blinking red "● REC" overlay near the top-left corner (Corner 1 = pts_arr[0])
+        tx, ty = pts_arr[0][0], pts_arr[0][1]
+        
+        # Blink dot every 1 second (500ms on, 500ms off)
+        if int(time.time() * 2) % 2 == 0:
+            cv2.circle(frame, (tx + 22, ty + 25), 5, (0, 0, 255), -1, cv2.LINE_AA)
+            
+        cv2.putText(frame, "REC", (tx + 34, ty + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+
+    except cv2.error as e:
+        # If any perspective transform matrix calculation or warp fails, fall back to unmodified frame
+        pass
+
+    return frame

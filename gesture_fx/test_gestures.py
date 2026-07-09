@@ -201,6 +201,64 @@ def test_heart_hands():
     print(f"HEART_HANDS test: classified as {res} (expected: HEART_HANDS)")
     assert res == gestures.Gestures.HEART_HANDS
 
+def make_mock_l_shape(wrist_x, wrist_y, mcp_x, mcp_y, idx_tip_x, idx_tip_y, thumb_tip_x, thumb_tip_y):
+    hand = create_base_landmarks()
+    # Set Wrist (0)
+    hand[0].x = wrist_x
+    hand[0].y = wrist_y
+    
+    # Set Middle MCP (9) to define palm length
+    hand[9].x = mcp_x
+    hand[9].y = mcp_y
+    
+    # Set Index MCP (5)
+    hand[5].x = mcp_x
+    hand[5].y = mcp_y
+    # Set Index PIP (6) halfway
+    hand[6].x = (mcp_x + idx_tip_x) / 2
+    hand[6].y = (mcp_y + idx_tip_y) / 2
+    # Set Index Tip (8)
+    hand[8].x = idx_tip_x
+    hand[8].y = idx_tip_y
+    
+    # Set Thumb MCP (2) and IP (3)
+    hand[2].x = mcp_x
+    hand[2].y = mcp_y
+    hand[3].x = mcp_x
+    hand[3].y = mcp_y
+    # Set Thumb Tip (4)
+    hand[4].x = thumb_tip_x
+    hand[4].y = thumb_tip_y
+    
+    # Set all other finger MCPs and Tips near the MCP to ensure they are curled
+    for joint in [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]:
+        hand[joint].x = mcp_x
+        hand[joint].y = mcp_y
+        
+    return hand
+
+def test_frame_box():
+    print("Testing Frame Box static gesture...")
+    # Hand 1 forms the top-left corner
+    h1 = make_mock_l_shape(
+        wrist_x=0.5, wrist_y=0.8,
+        mcp_x=0.3, mcp_y=0.65,
+        idx_tip_x=0.30, idx_tip_y=0.40,
+        thumb_tip_x=0.45, thumb_tip_y=0.65
+    )
+    
+    # Hand 2 forms the bottom-right corner
+    h2 = make_mock_l_shape(
+        wrist_x=0.2, wrist_y=0.2,
+        mcp_x=0.45, mcp_y=0.40,
+        idx_tip_x=0.45, idx_tip_y=0.65,
+        thumb_tip_x=0.30, thumb_tip_y=0.40
+    )
+    
+    res = gestures.classify_two_hand_gesture(h1, h2)
+    print(f"FRAME_BOX test: classified as {res} (expected: FRAME_BOX)")
+    assert res == gestures.Gestures.FRAME_BOX
+
 def test_swipe_tracker():
     tracker = gestures.WristSwipeTracker(buffer_size=8, threshold=0.15, time_window=0.5, cooldown=0.1)
     
@@ -250,6 +308,7 @@ if __name__ == "__main__":
         test_shaka()
         test_finger_counts()
         test_heart_hands()
+        test_frame_box()
         test_swipe_tracker()
         print("\nAll unit tests passed successfully!")
     except AssertionError as e:

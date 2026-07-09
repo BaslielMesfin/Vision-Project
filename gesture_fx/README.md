@@ -34,6 +34,7 @@ GestureFX is a real-time, zero-latency desktop application that utilizes your co
 | **↔️ SWIPE LEFT / RIGHT**| Edge | **Slide Wipe Transition**| None | Smooth sliding page transition from the last frame. |
 | **↕️ SWIPE UP / DOWN** | Edge | **Particle Burst** | None | Central outward explosion of particles in the swipe direction. |
 | **🫶 HEART HANDS** | Edge | **Pulsing Heart Overlay** | High-pitch blip | Draws an animated, pulsing hot-pink heart between hands. |
+| **🖼️ FRAME BOX** | Level (held) | **Viewfinder Crop** | None | Darkens/desaturates the outside, and warps/rectifies the inside with sharp contrast, vignettes, corner brackets, and blinking red REC text. |
 
 ---
 
